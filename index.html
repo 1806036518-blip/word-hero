@@ -595,6 +595,7 @@ input { font-family: inherit; }
 .toggle.on { background: var(--green); color: #fff; }
 .me-foot { text-align: center; font-size: 12px; color: var(--muted); line-height: 1.7; padding: 4px 0 10px; }
 .report-link { color: var(--blue-d); font-weight: 700; text-decoration: none; border-bottom: 1.5px dashed var(--blue-d); }
+.link-btn { border: none; background: none; color: var(--blue-d); font-weight: 700; font-size: 12px; text-decoration: underline; padding: 2px 4px; cursor: pointer; }
 
 /* ============ 添加到桌面 ============ */
 .install-banner {
@@ -1012,6 +1013,7 @@ window.EMOJI = {
    ========================================================= */
 (function () {
   'use strict';
+  const APP_VER = '20261220-3';
 
   /* ---------------- 工具函数 ---------------- */
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -1228,56 +1230,51 @@ window.EMOJI = {
       }
       return vs[0] || this.voices.find(v => /^en/i.test(v.lang)) || null;
     },
-    _playOnline(text, uk, slow) {
+    _playOnline(text, uk, slow, onFail) {
       try {
         if (this._audio) { try { this._audio.pause(); } catch (e) { } }
-        if (navigator.onLine === false) return;
+        if (navigator.onLine === false) { if (onFail) onFail(); return; }
         const type = uk ? '1' : '2';
         const url = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(text) + '&type=' + type;
         const a = new Audio(url);
+        a.preload = 'auto';
         if (slow) { try { a.playbackRate = 0.75; } catch (e) { } }
         this._audio = a;
+        let failed = false;
+        const fail = () => { if (failed) return; failed = true; if (onFail) onFail(); };
+        a.onerror = fail;
         const p = a.play();
-        if (p && p.catch) p.catch(() => { });
-      } catch (e) { }
+        if (p && p.catch) p.catch(fail);
+      } catch (e) { if (onFail) onFail(); }
     },
-    speak(text, opts) {
-      opts = opts || {};
-      if (!text) return;
+    _speakTTS(text, opts, onFail) {
       const uk = state.settings.accent === 'uk';
       const lang = uk ? 'en-GB' : 'en-US';
       const rate = opts.rate != null ? opts.rate : (state.settings.rate || 0.85);
-      const slow = rate < 0.75;
-      const isAndroid = /Android/i.test(navigator.userAgent || '');
-      try { if (this._audio) this._audio.pause(); } catch (e) { }
       const hasTTS = ('speechSynthesis' in window) && typeof SpeechSynthesisUtterance !== 'undefined';
-      if (!hasTTS) { this._playOnline(text, uk, slow); return; }
-      const v = this.pickVoice();
-      // 安卓手机没有可用的英文系统语音（国内机型常见）：直接走在线词典发音
-      if (isAndroid && !v) { this._playOnline(text, uk, slow); return; }
+      if (!hasTTS) { if (onFail) onFail(); return; }
       let u;
-      try { u = new SpeechSynthesisUtterance(text); } catch (e) { this._playOnline(text, uk, slow); return; }
+      try { u = new SpeechSynthesisUtterance(text); } catch (e) { if (onFail) onFail(); return; }
+      const v = this.pickVoice();
       if (v) { u.voice = v; u.lang = v.lang || lang; }
       else { u.lang = lang; }
       u.rate = rate;
       u.pitch = 1.05;
       u.volume = 1;
       let started = false;
-      let fellBack = false;
+      let failed = false;
       let watchdog = null;
-      const fallback = () => {
-        if (fellBack || started) return;
-        fellBack = true;
-        this._playOnline(text, uk, slow);
+      const fail = () => {
+        if (failed) return;
+        failed = true;
+        if (watchdog) clearTimeout(watchdog);
+        if (!started && onFail) onFail();
       };
-      if (isAndroid) {
-        // 安卓上系统 TTS 可能“没声音但不报错”：900ms 内没开始朗读就自动切在线发音
-        watchdog = setTimeout(() => { if (!started) fallback(); }, 900);
-        u.onstart = () => { started = true; if (watchdog) clearTimeout(watchdog); };
-        u.onerror = () => { if (watchdog) clearTimeout(watchdog); fallback(); };
-      }
+      watchdog = setTimeout(() => { if (!started) fail(); }, 1200);
+      u.onstart = () => { started = true; if (watchdog) clearTimeout(watchdog); };
+      u.onerror = fail;
       const doSpeak = () => {
-        try { speechSynthesis.speak(u); } catch (e) { if (watchdog) clearTimeout(watchdog); fallback(); }
+        try { speechSynthesis.speak(u); } catch (e) { fail(); }
       };
       try {
         if (speechSynthesis.speaking || speechSynthesis.pending) {
@@ -1287,6 +1284,34 @@ window.EMOJI = {
           doSpeak();
         }
       } catch (e) { doSpeak(); }
+    },
+    speak(text, opts) {
+      opts = opts || {};
+      if (!text) return;
+      const uk = state.settings.accent === 'uk';
+      const rate = opts.rate != null ? opts.rate : (state.settings.rate || 0.85);
+      const slow = rate < 0.75;
+      const isAndroid = /Android/i.test(navigator.userAgent || '');
+      try { if (this._audio) this._audio.pause(); } catch (e) { }
+      if (isAndroid) {
+        // 安卓：联网时直接用在线词典发音（不依赖系统 TTS）；播放失败或离线时退回系统 TTS
+        if (navigator.onLine !== false) {
+          this._playOnline(text, uk, slow, () => { this._speakTTS(text, opts, null); });
+        } else {
+          this._speakTTS(text, opts, null);
+        }
+        return;
+      }
+      // iPhone / 电脑：优先系统自带语音（离线可用），不支持时退回在线发音
+      const hasTTS = ('speechSynthesis' in window) && typeof SpeechSynthesisUtterance !== 'undefined';
+      if (!hasTTS) { this._playOnline(text, uk, slow, null); return; }
+      this._speakTTS(text, opts, () => { this._playOnline(text, uk, slow, null); });
+    },
+    diag() {
+      try {
+        const v = this.pickVoice();
+        return '系统英文语音: ' + (v ? v.name : '无') + ' | 语音总数: ' + (this.voices ? this.voices.length : 0);
+      } catch (e) { return '诊断出错'; }
     },
     say(w, slow) {
       const text = typeof w === 'string' ? w : w.w;
@@ -2275,7 +2300,8 @@ window.EMOJI = {
       '    <div class="set-row"><span>学习设置 · 自定义单词 · 数据管理</span><span class="muted-line">' + (state.parent ? '🔒 已设密码' : '未设密码') + '</span></div>' +
       '    <div class="set-row"><span>自定义单词 ' + customCount + ' 个 · 需家长密码</span><button class="btn primary small" id="me-parent">进入</button></div>' +
       '  </div>' +
-      '  <p class="me-foot">词库：人教PEP 小学/初中 + 高考3500 · 共 ' + (BOOK_IDS.reduce((a, id) => a + BOOKS[id].words.length, 0)) + ' 词<br>所有数据保存在本机，离线可用</p>' +
+      '  <p class="me-foot">词库：人教PEP 小学/初中 + 高考3500 · 共 ' + (BOOK_IDS.reduce((a, id) => a + BOOKS[id].words.length, 0)) + ' 词<br>所有数据保存在本机，离线可用 · 版本 ' + APP_VER +
+      '<br><button class="link-btn" id="me-testspeak">🔊 测试发音</button></p>' +
       '</div>';
 
     $('#me-wrong').addEventListener('click', () => openList('wrong'));
@@ -2283,6 +2309,10 @@ window.EMOJI = {
     $('#me-report').addEventListener('click', () => go('report'));
     $('#me-install').addEventListener('click', promptInstall);
     $('#me-parent').addEventListener('click', openParentPanel);
+    $('#me-testspeak').addEventListener('click', () => {
+      Speech.say('hello', false);
+      setTimeout(() => toast(Speech.diag(), 4000), 400);
+    });
   }
 
   /* =========================================================

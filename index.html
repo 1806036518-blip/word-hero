@@ -238,7 +238,10 @@ input { font-family: inherit; }
 .hero h1 { font-size: 19px; font-weight: 800; }
 .hero p { font-size: 13px; color: #a06a3a; margin-top: 2px; }
 
-.book-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.book-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.book-card { min-width: 0; overflow: hidden; }
+.book-top { min-width: 0; }
+.book-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .book-card {
   border: 2.5px solid transparent;
   background: #fff;

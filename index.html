@@ -426,7 +426,7 @@ input { font-family: inherit; }
   justify-content: center;
   font-size: 30px;
   font-weight: 800;
-  text-transform: uppercase;
+  text-transform: lowercase;
 }
 .slot.fixed { color: var(--ink); }
 .slot.blank {
@@ -1824,7 +1824,7 @@ window.EMOJI = {
   /* ---------------- 拼写题 ---------------- */
   function renderSpellStep(step) {
     const w = step.word;
-    const chars = w.w.split('');
+    const chars = w.w.toLowerCase().split('');
     const letterPos = [];
     chars.forEach((c, i) => { if (/[A-Za-z]/.test(c)) letterPos.push(i); });
     if (!letterPos.length) { // 理论上不会出现
@@ -1839,9 +1839,9 @@ window.EMOJI = {
     blankIdx.forEach(i => { blankSet[i] = true; });
 
     const slots = chars.map((c, i) => ({ ch: c, blank: !!blankSet[i], val: '' }));
-    const need = blankIdx.map(i => chars[i].toUpperCase());
+    const need = blankIdx.map(i => chars[i]);
     const extras = [];
-    const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const alpha = 'abcdefghijklmnopqrstuvwxyz';
     let guard = 0;
     while (extras.length < 3 && guard++ < 80) {
       const r = alpha[Math.floor(Math.random() * 26)];
@@ -1955,7 +1955,7 @@ window.EMOJI = {
       if (finished) return;
       for (let i = slots.length - 1; i >= 0; i--) {
         if (slots[i].blank && slots[i].val) {
-          const ch = slots[i].val.toUpperCase();
+          const ch = slots[i].val;
           slots[i].val = '';
           const t = tiles.find(t => t.used && t.ch === ch);
           if (t) t.used = false;

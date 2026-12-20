@@ -1,5 +1,5 @@
-// 单词小英雄 Service Worker (GitHub Pages 版) -- version 20261220-190720
-const CACHE = 'wordhero-gh-20261220-190720';
+// 单词小英雄 Service Worker (GitHub Pages 版) -- version 20261220-191824
+const CACHE = 'wordhero-gh-20261220-191824';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

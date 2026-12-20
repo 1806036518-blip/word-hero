@@ -1228,18 +1228,65 @@ window.EMOJI = {
       }
       return vs[0] || this.voices.find(v => /^en/i.test(v.lang)) || null;
     },
+    _playOnline(text, uk, slow) {
+      try {
+        if (this._audio) { try { this._audio.pause(); } catch (e) { } }
+        if (navigator.onLine === false) return;
+        const type = uk ? '1' : '2';
+        const url = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(text) + '&type=' + type;
+        const a = new Audio(url);
+        if (slow) { try { a.playbackRate = 0.75; } catch (e) { } }
+        this._audio = a;
+        const p = a.play();
+        if (p && p.catch) p.catch(() => { });
+      } catch (e) { }
+    },
     speak(text, opts) {
       opts = opts || {};
-      if (!('speechSynthesis' in window) || !text) return;
-      try { speechSynthesis.cancel(); } catch (e) { }
-      const u = new SpeechSynthesisUtterance(text);
+      if (!text) return;
+      const uk = state.settings.accent === 'uk';
+      const lang = uk ? 'en-GB' : 'en-US';
+      const rate = opts.rate != null ? opts.rate : (state.settings.rate || 0.85);
+      const slow = rate < 0.75;
+      const isAndroid = /Android/i.test(navigator.userAgent || '');
+      try { if (this._audio) this._audio.pause(); } catch (e) { }
+      const hasTTS = ('speechSynthesis' in window) && typeof SpeechSynthesisUtterance !== 'undefined';
+      if (!hasTTS) { this._playOnline(text, uk, slow); return; }
       const v = this.pickVoice();
-      if (v) { u.voice = v; u.lang = v.lang; }
-      else { u.lang = state.settings.accent === 'uk' ? 'en-GB' : 'en-US'; }
-      u.rate = opts.rate != null ? opts.rate : (state.settings.rate || 0.85);
+      // 安卓手机没有可用的英文系统语音（国内机型常见）：直接走在线词典发音
+      if (isAndroid && !v) { this._playOnline(text, uk, slow); return; }
+      let u;
+      try { u = new SpeechSynthesisUtterance(text); } catch (e) { this._playOnline(text, uk, slow); return; }
+      if (v) { u.voice = v; u.lang = v.lang || lang; }
+      else { u.lang = lang; }
+      u.rate = rate;
       u.pitch = 1.05;
       u.volume = 1;
-      setTimeout(() => { try { speechSynthesis.speak(u); } catch (e) { } }, 30);
+      let started = false;
+      let fellBack = false;
+      let watchdog = null;
+      const fallback = () => {
+        if (fellBack || started) return;
+        fellBack = true;
+        this._playOnline(text, uk, slow);
+      };
+      if (isAndroid) {
+        // 安卓上系统 TTS 可能“没声音但不报错”：900ms 内没开始朗读就自动切在线发音
+        watchdog = setTimeout(() => { if (!started) fallback(); }, 900);
+        u.onstart = () => { started = true; if (watchdog) clearTimeout(watchdog); };
+        u.onerror = () => { if (watchdog) clearTimeout(watchdog); fallback(); };
+      }
+      const doSpeak = () => {
+        try { speechSynthesis.speak(u); } catch (e) { if (watchdog) clearTimeout(watchdog); fallback(); }
+      };
+      try {
+        if (speechSynthesis.speaking || speechSynthesis.pending) {
+          speechSynthesis.cancel();
+          setTimeout(doSpeak, 60);
+        } else {
+          doSpeak();
+        }
+      } catch (e) { doSpeak(); }
     },
     say(w, slow) {
       const text = typeof w === 'string' ? w : w.w;
